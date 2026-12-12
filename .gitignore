@@ -1,0 +1,4 @@
+/target
+# build output that install.bat copies next to the sources
+/audioM.exe
+*.old.exe

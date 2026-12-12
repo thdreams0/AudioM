@@ -1,0 +1,4 @@
+# Keep one line ending per file type on every machine.
+* text=auto eol=lf
+*.bat text eol=crlf
+*.exe binary
