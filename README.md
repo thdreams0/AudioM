@@ -2,6 +2,8 @@
 
 A Windows audio mixer in the style of Voicemeeter, with much less to configure.
 
+![image(https://github.com/thdreams0/AudioM/blob/main/photo.png)
+
 Windows 10 or 11. Built with Rust and egui. MIT license.
 
 ## Getting started
