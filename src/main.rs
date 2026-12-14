@@ -41,14 +41,15 @@ Use it to find which source makes a noise.";
 const HELP_PRESETS: &str = "Presets: a name and the A/B routing buttons of every channel. Type a \
 name and press Save to keep the routing you see now. Click a preset to apply it. The x deletes it.";
 const HELP_SOUNDBOARD: &str = "Soundboard: click a sound to play it, click again to stop it. \
-Right-click a sound to give it a key, to remove the key or to remove the sound. A key plays and stops \
-the sound while the audioM window has the focus. Its fader and routing are in the Soundboard channel.";
+Right-click a sound to give it a key (0-9, A-Z or F1-F12), to remove the key or to remove the sound. \
+A key plays and stops the sound while the audioM window has the focus. Its fader and routing are in \
+the Soundboard channel.";
 const HELP_EQ: &str = "EQ (equalizer): seven bands for this channel. Each band is a cut, a \
 shelf or a bell, with its own frequency, level (up to 12 dB) and width (Q). Double-click a \
 slider to put it back to its default value.";
 
 /// Keys the soundboard accepts: the name kept in the settings, and the key itself.
-const KEYS: [(&str, egui::Key); 22] = [
+const KEYS: [(&str, egui::Key); 48] = [
     ("0", egui::Key::Num0),
     ("1", egui::Key::Num1),
     ("2", egui::Key::Num2),
@@ -71,7 +72,36 @@ const KEYS: [(&str, egui::Key); 22] = [
     ("F10", egui::Key::F10),
     ("F11", egui::Key::F11),
     ("F12", egui::Key::F12),
+    ("A", egui::Key::A),
+    ("B", egui::Key::B),
+    ("C", egui::Key::C),
+    ("D", egui::Key::D),
+    ("E", egui::Key::E),
+    ("F", egui::Key::F),
+    ("G", egui::Key::G),
+    ("H", egui::Key::H),
+    ("I", egui::Key::I),
+    ("J", egui::Key::J),
+    ("K", egui::Key::K),
+    ("L", egui::Key::L),
+    ("M", egui::Key::M),
+    ("N", egui::Key::N),
+    ("O", egui::Key::O),
+    ("P", egui::Key::P),
+    ("Q", egui::Key::Q),
+    ("R", egui::Key::R),
+    ("S", egui::Key::S),
+    ("T", egui::Key::T),
+    ("U", egui::Key::U),
+    ("V", egui::Key::V),
+    ("W", egui::Key::W),
+    ("X", egui::Key::X),
+    ("Y", egui::Key::Y),
+    ("Z", egui::Key::Z),
 ];
+
+/// Text under the waiting sound: the keys the soundboard takes.
+const KEY_HINT: &str = "0-9, A-Z or F1-F12 (Esc cancels)";
 
 const CARD_WIDTH: f32 = 158.0;
 const GREEN: Color32 = Color32::from_rgb(46, 140, 87);
@@ -89,6 +119,13 @@ fn main() -> eframe::Result {
 }
 
 type Decoded = (String, Result<Vec<Frame>, String>);
+
+/// What waits for the next key press.
+#[derive(Clone, PartialEq)]
+enum Binding {
+    Sound(String),
+    StopAll,
+}
 
 struct App {
     mixer: Arc<Mutex<Mixer>>,
@@ -108,8 +145,10 @@ struct App {
     eq_band: [usize; SLOTS],
     /// Name typed for a new preset.
     new_preset: String,
-    /// Sound that waits for the user to press its key.
-    binding: Option<String>,
+    /// Sound, or "Stop all", that waits for the user to press its key.
+    binding: Option<Binding>,
+    /// True while a text field has the keyboard: the keys of the soundboard then stay quiet.
+    typing: bool,
     /// Decoded clips, by path.
     clips: HashMap<String, Arc<Vec<Frame>>>,
     loading: HashSet<String>,
@@ -248,6 +287,7 @@ impl App {
             eq_band: Default::default(),
             new_preset: String::new(),
             binding: None,
+            typing: false,
             clips: HashMap::new(),
             loading: HashSet::new(),
             sound_errors: HashMap::new(),
@@ -707,10 +747,20 @@ impl App {
         }
     }
 
-    /// Binds the next key pressed to a sound, or plays the sound of a key.
+    /// Stops every sound of the soundboard.
+    fn stop_all(&mut self) {
+        self.loading.clear();
+        if let Ok(mut m) = self.mixer.lock() {
+            m.stop_all();
+        }
+    }
+
+    /// Binds the next key pressed to a sound or to "Stop all", or plays the sound of a key.
+    ///
+    /// The keys are not global: they work only while this window has the focus. A focused
+    /// button does not eat them, so only a text field stops them (see `typing`).
     fn keybinds(&mut self, ctx: &egui::Context) {
-        // a text field has the keyboard, such as the name of a preset
-        if ctx.wants_keyboard_input() {
+        if self.typing {
             return;
         }
         let pressed: Vec<egui::Key> = ctx.input(|i| {
@@ -729,19 +779,33 @@ impl App {
         if pressed.is_empty() {
             return;
         }
-        if let Some(path) = self.binding.take() {
+        if let Some(binding) = self.binding.take() {
             // Escape gives up; a key the soundboard does not take leaves it waiting
-            if let Some(name) = pressed.iter().find_map(|k| key_name(*k)) {
-                // one sound per key: the key leaves any other sound
-                self.settings.sound_keys.retain(|p, k| p == &path || k != name);
-                self.settings.sound_keys.insert(path, name.to_string());
-            } else if !pressed.contains(&egui::Key::Escape) {
-                self.binding = Some(path);
+            let Some(name) = pressed.iter().find_map(|key| key_name(*key)) else {
+                if !pressed.contains(&egui::Key::Escape) {
+                    self.binding = Some(binding);
+                }
+                return;
+            };
+            // one key, one job: the key leaves every other sound and "Stop all"
+            self.settings.sound_keys.retain(|_, k| k != name);
+            if self.settings.stop_key.as_deref() == Some(name) {
+                self.settings.stop_key = None;
+            }
+            match binding {
+                Binding::Sound(path) => {
+                    self.settings.sound_keys.insert(path, name.to_string());
+                }
+                Binding::StopAll => self.settings.stop_key = Some(name.to_string()),
             }
             return;
         }
         for key in pressed {
             let Some(name) = key_name(key) else { continue };
+            if self.settings.stop_key.as_deref() == Some(name) {
+                self.stop_all();
+                continue;
+            }
             let path = self
                 .settings
                 .sound_keys
@@ -795,20 +859,45 @@ impl App {
             if ui.add_enabled(cfg!(windows), egui::Button::new("+ Add sounds")).clicked() {
                 self.pick_files();
             }
-            if ui.button("Stop all").clicked() {
-                self.loading.clear();
-                if let Ok(mut m) = self.mixer.lock() {
-                    m.stop_all();
-                }
+            let stop_label = match &self.settings.stop_key {
+                Some(key) => format!("Stop all  [{key}]"),
+                None => "Stop all".to_string(),
+            };
+            let stop = ui
+                .button(stop_label)
+                .on_hover_text("Stops every sound. Right-click to give it a key.");
+            if stop.clicked() {
+                self.stop_all();
             }
-            if let Some(path) = &self.binding {
-                ui.colored_label(AMBER, format!("Press a key for {} (Esc to cancel)", file_name(path)));
-            } else {
-                ui.label(RichText::new("or drag audio files into this window").weak());
+            stop.context_menu(|ui| {
+                if ui.button("Set key...").clicked() {
+                    self.binding = Some(Binding::StopAll);
+                    ui.close_menu();
+                }
+                if self.settings.stop_key.is_some() && ui.button("Clear key").clicked() {
+                    self.settings.stop_key = None;
+                    ui.close_menu();
+                }
+            });
+            match &self.binding {
+                Some(Binding::Sound(path)) => {
+                    let name = file_name(path);
+                    ui.colored_label(AMBER, format!("Press a key for {name}: {KEY_HINT}"));
+                }
+                Some(Binding::StopAll) => {
+                    ui.colored_label(AMBER, format!("Press a key for Stop all: {KEY_HINT}"));
+                }
+                None => {
+                    ui.label(RichText::new("or drag audio files into this window").weak());
+                }
             }
         });
         ui.add_space(4.0);
         let (mut remove, mut set, mut clear) = (None, None, None);
+        let waiting = match &self.binding {
+            Some(Binding::Sound(path)) => Some(path.clone()),
+            _ => None,
+        };
         egui::ScrollArea::vertical().max_height(90.0).show(ui, |ui| {
             ui.horizontal_wrapped(|ui| {
                 for path in self.settings.sounds.clone() {
@@ -825,7 +914,7 @@ impl App {
                     let color = if error.is_some() { RED } else { GREEN };
                     let response = toggle(ui, &name, playing || error.is_some(), color, 110.0)
                         .on_hover_text(error.map_or("Click to play or stop. Right-click for the key.", String::as_str));
-                    if response.clicked() && self.binding.as_deref() != Some(path.as_str()) {
+                    if response.clicked() && waiting.as_deref() != Some(path.as_str()) {
                         self.toggle_sound(&path);
                     }
                     response.context_menu(|ui| {
@@ -847,7 +936,9 @@ impl App {
                 }
             });
         });
-        self.binding = set.or(self.binding.take());
+        if let Some(path) = set {
+            self.binding = Some(Binding::Sound(path));
+        }
         if let Some(path) = clear {
             self.settings.sound_keys.remove(&path);
         }
@@ -857,7 +948,7 @@ impl App {
             }
             self.settings.sounds.retain(|s| *s != path);
             self.settings.sound_keys.remove(&path);
-            if self.binding.as_deref() == Some(path.as_str()) {
+            if matches!(&self.binding, Some(Binding::Sound(p)) if *p == path) {
                 self.binding = None;
             }
             self.clips.remove(&path);
@@ -922,11 +1013,13 @@ impl eframe::App for App {
             ui.horizontal_wrapped(|ui| {
                 ui.label("Presets:");
                 help(ui, HELP_PRESETS);
-                ui.add(
+                let name_edit = ui.add(
                     egui::TextEdit::singleline(&mut self.new_preset)
                         .hint_text("Name")
                         .desired_width(120.0),
                 );
+                // keeps the soundboard keys quiet while the name is typed
+                self.typing = name_edit.has_focus();
                 if ui
                     .button("Save")
                     .on_hover_text("Saves the A and B buttons you have now under this name.")

@@ -44,7 +44,9 @@ no presets: you make your own.
 
 ## Soundboard keys
 
-Right-click a sound, choose **Set key...** and press a key: `0` to `9` or `F1` to `F12`. The key shows on
+Right-click a sound, choose **Set key...** and press a key: `0` to `9`, `A` to `Z` or `F1` to `F12`.
+While the sound waits, the line next to **Stop all** says which keys it takes. **Stop all** takes a key
+the same way. The key shows on
 the button, such as `Airhorn  [F1]`. Press the key again to stop the sound. One key plays one sound;
 **Clear key** takes it back. The keys work only while the audioM window has the focus, and not while
 you type in a text field.

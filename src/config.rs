@@ -38,6 +38,8 @@ pub struct Settings {
     pub sounds: Vec<String>,
     /// Key of each soundboard file, by path. The name is one of the keys in `main::KEYS`.
     pub sound_keys: BTreeMap<String, String>,
+    /// Key that stops every sound. None = no key.
+    pub stop_key: Option<String>,
 }
 
 impl Default for Settings {
@@ -56,6 +58,7 @@ impl Default for Settings {
             presets: Vec::new(),
             sounds: Vec::new(),
             sound_keys: BTreeMap::new(),
+            stop_key: None,
         }
     }
 }
@@ -243,9 +246,11 @@ mod tests {
         let mut s = Settings::default();
         s.sounds.push("a.mp3".into());
         s.sound_keys.insert("a.mp3".into(), "F1".into());
+        s.stop_key = Some("F12".into());
         let text = serde_json::to_string(&s).unwrap();
         let back: Settings = serde_json::from_str(&text).unwrap();
         assert_eq!(back.sound_keys, s.sound_keys);
+        assert_eq!(back.stop_key, s.stop_key);
     }
 
     #[test]
