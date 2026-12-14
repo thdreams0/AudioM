@@ -40,9 +40,38 @@ const HELP_SOLO: &str = "Solo: while any channel is soloed, only soloed channels
 Use it to find which source makes a noise.";
 const HELP_PRESETS: &str = "Presets: a name and the A/B routing buttons of every channel. Type a \
 name and press Save to keep the routing you see now. Click a preset to apply it. The x deletes it.";
+const HELP_SOUNDBOARD: &str = "Soundboard: click a sound to play it, click again to stop it. \
+Right-click a sound to give it a key, to remove the key or to remove the sound. A key plays and stops \
+the sound while the audioM window has the focus. Its fader and routing are in the Soundboard channel.";
 const HELP_EQ: &str = "EQ (equalizer): seven bands for this channel. Each band is a cut, a \
 shelf or a bell, with its own frequency, level (up to 12 dB) and width (Q). Double-click a \
 slider to put it back to its default value.";
+
+/// Keys the soundboard accepts: the name kept in the settings, and the key itself.
+const KEYS: [(&str, egui::Key); 22] = [
+    ("0", egui::Key::Num0),
+    ("1", egui::Key::Num1),
+    ("2", egui::Key::Num2),
+    ("3", egui::Key::Num3),
+    ("4", egui::Key::Num4),
+    ("5", egui::Key::Num5),
+    ("6", egui::Key::Num6),
+    ("7", egui::Key::Num7),
+    ("8", egui::Key::Num8),
+    ("9", egui::Key::Num9),
+    ("F1", egui::Key::F1),
+    ("F2", egui::Key::F2),
+    ("F3", egui::Key::F3),
+    ("F4", egui::Key::F4),
+    ("F5", egui::Key::F5),
+    ("F6", egui::Key::F6),
+    ("F7", egui::Key::F7),
+    ("F8", egui::Key::F8),
+    ("F9", egui::Key::F9),
+    ("F10", egui::Key::F10),
+    ("F11", egui::Key::F11),
+    ("F12", egui::Key::F12),
+];
 
 const CARD_WIDTH: f32 = 158.0;
 const GREEN: Color32 = Color32::from_rgb(46, 140, 87);
@@ -79,6 +108,8 @@ struct App {
     eq_band: [usize; SLOTS],
     /// Name typed for a new preset.
     new_preset: String,
+    /// Sound that waits for the user to press its key.
+    binding: Option<String>,
     /// Decoded clips, by path.
     clips: HashMap<String, Arc<Vec<Frame>>>,
     loading: HashSet<String>,
@@ -148,6 +179,11 @@ fn reset_on_double_click(ui: &egui::Ui, response: &egui::Response, value: &mut f
     }
 }
 
+/// Name of a key, or None when the soundboard does not accept that key.
+fn key_name(key: egui::Key) -> Option<&'static str> {
+    KEYS.iter().find(|(_, k)| *k == key).map(|(name, _)| *name)
+}
+
 /// Where `hz` sits on the log axis of a curve: 0 at 20 Hz, 1 at 20 kHz.
 fn hz_x(hz: f32) -> f32 {
     ((hz.max(MIN_HZ) / MIN_HZ).log10() / (MAX_HZ / MIN_HZ).log10()).clamp(0.0, 1.0)
@@ -211,6 +247,7 @@ impl App {
             eq_open: Default::default(),
             eq_band: Default::default(),
             new_preset: String::new(),
+            binding: None,
             clips: HashMap::new(),
             loading: HashSet::new(),
             sound_errors: HashMap::new(),
@@ -658,6 +695,65 @@ impl App {
         }
     }
 
+    /// Plays a sound, or stops it if it already plays.
+    fn toggle_sound(&mut self, path: &str) {
+        let playing = self.mixer.lock().is_ok_and(|m| m.is_playing(path));
+        if playing {
+            if let Ok(mut m) = self.mixer.lock() {
+                m.stop(path);
+            }
+        } else {
+            self.play(path);
+        }
+    }
+
+    /// Binds the next key pressed to a sound, or plays the sound of a key.
+    fn keybinds(&mut self, ctx: &egui::Context) {
+        // a text field has the keyboard, such as the name of a preset
+        if ctx.wants_keyboard_input() {
+            return;
+        }
+        let pressed: Vec<egui::Key> = ctx.input(|i| {
+            i.events
+                .iter()
+                .filter_map(|event| match event {
+                    egui::Event::Key { key, pressed: true, repeat: false, modifiers, .. }
+                        if !modifiers.any() =>
+                    {
+                        Some(*key)
+                    }
+                    _ => None,
+                })
+                .collect()
+        });
+        if pressed.is_empty() {
+            return;
+        }
+        if let Some(path) = self.binding.take() {
+            // Escape gives up; a key the soundboard does not take leaves it waiting
+            if let Some(name) = pressed.iter().find_map(|k| key_name(*k)) {
+                // one sound per key: the key leaves any other sound
+                self.settings.sound_keys.retain(|p, k| p == &path || k != name);
+                self.settings.sound_keys.insert(path, name.to_string());
+            } else if !pressed.contains(&egui::Key::Escape) {
+                self.binding = Some(path);
+            }
+            return;
+        }
+        for key in pressed {
+            let Some(name) = key_name(key) else { continue };
+            let path = self
+                .settings
+                .sound_keys
+                .iter()
+                .find(|(_, k)| *k == name)
+                .map(|(p, _)| p.clone());
+            if let Some(path) = path {
+                self.toggle_sound(&path);
+            }
+        }
+    }
+
     fn play(&mut self, path: &str) {
         self.sound_errors.remove(path);
         if let Some(clip) = self.clips.get(path) {
@@ -695,8 +791,7 @@ impl App {
     fn soundboard(&mut self, ui: &mut egui::Ui) {
         ui.horizontal(|ui| {
             ui.label(RichText::new("Soundboard").strong().size(15.0));
-            help(ui, "Click a sound to play it, click again to stop. Right-click to remove it. \
-                Its fader and routing are in the Soundboard channel above.");
+            help(ui, HELP_SOUNDBOARD);
             if ui.add_enabled(cfg!(windows), egui::Button::new("+ Add sounds")).clicked() {
                 self.pick_files();
             }
@@ -706,10 +801,14 @@ impl App {
                     m.stop_all();
                 }
             }
-            ui.label(RichText::new("or drag audio files into this window").weak());
+            if let Some(path) = &self.binding {
+                ui.colored_label(AMBER, format!("Press a key for {} (Esc to cancel)", file_name(path)));
+            } else {
+                ui.label(RichText::new("or drag audio files into this window").weak());
+            }
         });
         ui.add_space(4.0);
-        let mut remove = None;
+        let (mut remove, mut set, mut clear) = (None, None, None);
         egui::ScrollArea::vertical().max_height(90.0).show(ui, |ui| {
             ui.horizontal_wrapped(|ui| {
                 for path in self.settings.sounds.clone() {
@@ -718,20 +817,28 @@ impl App {
                     if self.loading.contains(&path) {
                         name.push_str(" (loading)");
                     }
+                    // "Airhorn  [F1]"
+                    if let Some(key) = self.settings.sound_keys.get(&path) {
+                        name.push_str(&format!("  [{key}]"));
+                    }
                     let error = self.sound_errors.get(&path);
                     let color = if error.is_some() { RED } else { GREEN };
                     let response = toggle(ui, &name, playing || error.is_some(), color, 110.0)
-                        .on_hover_text(error.map_or(path.as_str(), String::as_str));
-                    if response.clicked() {
-                        if playing {
-                            if let Ok(mut m) = self.mixer.lock() {
-                                m.stop(&path);
-                            }
-                        } else {
-                            self.play(&path);
-                        }
+                        .on_hover_text(error.map_or("Click to play or stop. Right-click for the key.", String::as_str));
+                    if response.clicked() && self.binding.as_deref() != Some(path.as_str()) {
+                        self.toggle_sound(&path);
                     }
                     response.context_menu(|ui| {
+                        if ui.button("Set key...").clicked() {
+                            set = Some(path.clone());
+                            ui.close_menu();
+                        }
+                        if self.settings.sound_keys.contains_key(&path)
+                            && ui.button("Clear key").clicked()
+                        {
+                            clear = Some(path.clone());
+                            ui.close_menu();
+                        }
                         if ui.button("Remove").clicked() {
                             remove = Some(path.clone());
                             ui.close_menu();
@@ -740,11 +847,19 @@ impl App {
                 }
             });
         });
+        self.binding = set.or(self.binding.take());
+        if let Some(path) = clear {
+            self.settings.sound_keys.remove(&path);
+        }
         if let Some(path) = remove {
             if let Ok(mut m) = self.mixer.lock() {
                 m.stop(&path);
             }
             self.settings.sounds.retain(|s| *s != path);
+            self.settings.sound_keys.remove(&path);
+            if self.binding.as_deref() == Some(path.as_str()) {
+                self.binding = None;
+            }
             self.clips.remove(&path);
             self.loading.remove(&path);
         }
@@ -785,6 +900,7 @@ impl eframe::App for App {
         }
         self.receive_decoded();
         self.apply();
+        self.keybinds(ctx);
         self.eq_windows(ctx);
 
         egui::TopBottomPanel::top("presets").show(ctx, |ui| {

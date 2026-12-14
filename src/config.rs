@@ -1,4 +1,5 @@
 //! Saved settings, automatic device selection and presets.
+use std::collections::BTreeMap;
 use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
@@ -35,6 +36,8 @@ pub struct Settings {
     pub presets: Vec<Preset>,
     /// Files on the soundboard.
     pub sounds: Vec<String>,
+    /// Key of each soundboard file, by path. The name is one of the keys in `main::KEYS`.
+    pub sound_keys: BTreeMap<String, String>,
 }
 
 impl Default for Settings {
@@ -52,6 +55,7 @@ impl Default for Settings {
             routes,
             presets: Vec::new(),
             sounds: Vec::new(),
+            sound_keys: BTreeMap::new(),
         }
     }
 }
@@ -232,6 +236,16 @@ mod tests {
         let text = serde_json::to_string(&s).unwrap();
         let back: Settings = serde_json::from_str(&text).unwrap();
         assert_eq!(back.presets, s.presets);
+    }
+
+    #[test]
+    fn sound_keys_survive_a_save_and_a_load() {
+        let mut s = Settings::default();
+        s.sounds.push("a.mp3".into());
+        s.sound_keys.insert("a.mp3".into(), "F1".into());
+        let text = serde_json::to_string(&s).unwrap();
+        let back: Settings = serde_json::from_str(&text).unwrap();
+        assert_eq!(back.sound_keys, s.sound_keys);
     }
 
     #[test]

@@ -4,6 +4,8 @@ A Windows audio mixer in the style of Voicemeeter, with much less to configure.
 
 Windows 10 or 11. Built with Rust and egui. MIT license.
 
+![audioM, with the mic, PC audio, AUX, soundboard and the two buses](assets/photo.png)
+
 ## Getting started
 
 - **Just use it:** download `audioM.exe` from [Releases](../../releases). Rust is not needed. The file
@@ -40,6 +42,13 @@ A preset is a name for the A and B buttons of every channel. Set the buttons, ty
 **Save**. Click a preset to apply its routing, or the **x** next to it to delete it. audioM starts with
 no presets: you make your own.
 
+## Soundboard keys
+
+Right-click a sound, choose **Set key...** and press a key: `0` to `9` or `F1` to `F12`. The key shows on
+the button, such as `Airhorn  [F1]`. Press the key again to stop the sound. One key plays one sound;
+**Clear key** takes it back. The keys work only while the audioM window has the focus, and not while
+you type in a text field.
+
 ## Equalizer
 
 Each input has its own equalizer of seven bands. A band is one of these:
@@ -75,7 +84,8 @@ Only the first 10 minutes of a file are loaded.
 
 - In a call, "PC Audio" includes the other people's voices, so they would hear an echo.
 - The volume of the PC audio you hear is set in Windows (it already plays straight to your headphones).
-- No noise suppression, global hotkeys or macros.
+- No noise suppression, global hotkeys or macros: the soundboard keys work only while audioM is the
+  focused window.
 - No compressor, no spectrum analyser and no dynamic EQ.
 
 ## Code
