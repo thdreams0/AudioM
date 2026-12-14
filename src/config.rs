@@ -9,11 +9,58 @@ use crate::eq::{Band, BANDS, DEFAULT_BANDS};
 
 pub const SLOTS: usize = INPUTS + OUTPUTS;
 
-/// A set of routing buttons that the user saved under their own name.
+/// The state of the mixer that the user saved under their own name.
+///
+/// A file written by version 0.3 keeps only the routing: the other fields are
+/// then absent, and the preset does not touch them.
 #[derive(Debug, Serialize, Deserialize, Clone, PartialEq)]
 pub struct Preset {
     pub name: String,
     pub routes: Routes,
+    #[serde(default)]
+    pub devices: Option<[Option<String>; SLOTS]>,
+    #[serde(default)]
+    pub gain_db: Option<[f32; SLOTS]>,
+    #[serde(default)]
+    pub muted: Option<[bool; SLOTS]>,
+    #[serde(default)]
+    pub pan: Option<[f32; SLOTS]>,
+    #[serde(default)]
+    pub solo: Option<[bool; SLOTS]>,
+    #[serde(default)]
+    pub eq: Option<[[Band; BANDS]; SLOTS]>,
+}
+
+/// True when `saved` is absent, or holds the same value as `now`.
+fn same<T: PartialEq>(saved: &Option<T>, now: &T) -> bool {
+    saved.as_ref().is_none_or(|v| v == now)
+}
+
+impl Preset {
+    /// A copy of every mixer setting under `name`.
+    pub fn capture(name: String, s: &Settings) -> Self {
+        Self {
+            name,
+            routes: s.routes,
+            devices: Some(s.devices.clone()),
+            gain_db: Some(s.gain_db),
+            muted: Some(s.muted),
+            pan: Some(s.pan),
+            solo: Some(s.solo),
+            eq: Some(s.eq),
+        }
+    }
+
+    /// True when `s` shows exactly what this preset holds.
+    pub fn matches(&self, s: &Settings) -> bool {
+        self.routes == s.routes
+            && same(&self.devices, &s.devices)
+            && same(&self.gain_db, &s.gain_db)
+            && same(&self.muted, &s.muted)
+            && same(&self.pan, &s.pan)
+            && same(&self.solo, &s.solo)
+            && same(&self.eq, &s.eq)
+    }
 }
 
 #[derive(Serialize, Deserialize, Clone, PartialEq)]
@@ -232,13 +279,38 @@ mod tests {
     fn user_presets_survive_a_save_and_a_load() {
         let mut s = Settings::default();
         assert!(s.presets.is_empty());
-        s.presets.push(Preset {
-            name: "My call".into(),
-            routes: [[false, true], [false, true], [false, false], [false, true]],
-        });
+        s.presets.push(Preset::capture("My call".into(), &s));
         let text = serde_json::to_string(&s).unwrap();
         let back: Settings = serde_json::from_str(&text).unwrap();
         assert_eq!(back.presets, s.presets);
+    }
+
+    #[test]
+    fn a_preset_matches_only_while_the_mixer_shows_it() {
+        let mut s = Settings::default();
+        s.routes[MIC][MONITOR] = true;
+        s.gain_db[MIC] = -6.0;
+        let preset = Preset::capture("Call".into(), &s);
+        assert!(preset.matches(&s));
+        s.gain_db[MIC] = -3.0;
+        assert!(!preset.matches(&s));
+        s.gain_db[MIC] = -6.0;
+        s.routes[MIC][MONITOR] = false;
+        assert!(!preset.matches(&s));
+    }
+
+    #[test]
+    fn a_routing_only_preset_ignores_what_it_does_not_keep() {
+        let mut s = Settings::default();
+        let old: Preset = serde_json::from_str(r#"{"name":"Call","routes":[[false,true],[false,false],[false,false],[false,false]]}"#)
+            .unwrap();
+        assert!(old.gain_db.is_none());
+        s.routes[MIC][VIRTUAL_MIC] = true;
+        assert!(old.matches(&s));
+        s.gain_db[MIC] = -12.0;
+        assert!(old.matches(&s));
+        s.routes[MIC][VIRTUAL_MIC] = false;
+        assert!(!old.matches(&s));
     }
 
     #[test]

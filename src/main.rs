@@ -4,6 +4,7 @@ mod audio;
 mod config;
 mod engine;
 mod eq;
+mod hotkeys;
 mod sound;
 
 use std::collections::{HashMap, HashSet};
@@ -38,70 +39,19 @@ const HELP_PAN: &str = "Balance: moves the sound between the left and right side
 keeps both sides at full level. Double-click for the centre.";
 const HELP_SOLO: &str = "Solo: while any channel is soloed, only soloed channels reach the buses. \
 Use it to find which source makes a noise.";
-const HELP_PRESETS: &str = "Presets: a name and the A/B routing buttons of every channel. Type a \
-name and press Save to keep the routing you see now. Click a preset to apply it. The x deletes it.";
+const HELP_PRESETS: &str = "Presets: the whole mixer in one click: the devices, the faders, \
+mute, solo, balance, the EQ and the A/B routing buttons. Type a name and press Save to keep what you \
+see now. Click a preset to put it back; the name is lit while the mixer shows it. The x deletes it.";
 const HELP_SOUNDBOARD: &str = "Soundboard: click a sound to play it, click again to stop it. \
-Right-click a sound to give it a key (0-9, A-Z or F1-F12), to remove the key or to remove the sound. \
-A key plays and stops the sound while the audioM window has the focus. Its fader and routing are in \
+Right-click a sound to give it any key (also on the number pad), to remove the key or to remove the sound. \
+A key plays and stops the sound even while another window has the focus. Its fader and routing are in \
 the Soundboard channel.";
 const HELP_EQ: &str = "EQ (equalizer): seven bands for this channel. Each band is a cut, a \
 shelf or a bell, with its own frequency, level (up to 12 dB) and width (Q). Double-click a \
 slider to put it back to its default value.";
 
-/// Keys the soundboard accepts: the name kept in the settings, and the key itself.
-const KEYS: [(&str, egui::Key); 48] = [
-    ("0", egui::Key::Num0),
-    ("1", egui::Key::Num1),
-    ("2", egui::Key::Num2),
-    ("3", egui::Key::Num3),
-    ("4", egui::Key::Num4),
-    ("5", egui::Key::Num5),
-    ("6", egui::Key::Num6),
-    ("7", egui::Key::Num7),
-    ("8", egui::Key::Num8),
-    ("9", egui::Key::Num9),
-    ("F1", egui::Key::F1),
-    ("F2", egui::Key::F2),
-    ("F3", egui::Key::F3),
-    ("F4", egui::Key::F4),
-    ("F5", egui::Key::F5),
-    ("F6", egui::Key::F6),
-    ("F7", egui::Key::F7),
-    ("F8", egui::Key::F8),
-    ("F9", egui::Key::F9),
-    ("F10", egui::Key::F10),
-    ("F11", egui::Key::F11),
-    ("F12", egui::Key::F12),
-    ("A", egui::Key::A),
-    ("B", egui::Key::B),
-    ("C", egui::Key::C),
-    ("D", egui::Key::D),
-    ("E", egui::Key::E),
-    ("F", egui::Key::F),
-    ("G", egui::Key::G),
-    ("H", egui::Key::H),
-    ("I", egui::Key::I),
-    ("J", egui::Key::J),
-    ("K", egui::Key::K),
-    ("L", egui::Key::L),
-    ("M", egui::Key::M),
-    ("N", egui::Key::N),
-    ("O", egui::Key::O),
-    ("P", egui::Key::P),
-    ("Q", egui::Key::Q),
-    ("R", egui::Key::R),
-    ("S", egui::Key::S),
-    ("T", egui::Key::T),
-    ("U", egui::Key::U),
-    ("V", egui::Key::V),
-    ("W", egui::Key::W),
-    ("X", egui::Key::X),
-    ("Y", egui::Key::Y),
-    ("Z", egui::Key::Z),
-];
-
 /// Text under the waiting sound: the keys the soundboard takes.
-const KEY_HINT: &str = "0-9, A-Z or F1-F12 (Esc cancels)";
+const KEY_HINT: &str = "any key (Esc cancels)";
 
 const CARD_WIDTH: f32 = 158.0;
 const GREEN: Color32 = Color32::from_rgb(46, 140, 87);
@@ -147,6 +97,8 @@ struct App {
     new_preset: String,
     /// Sound, or "Stop all", that waits for the user to press its key.
     binding: Option<Binding>,
+    /// Keys pressed while another window has the focus.
+    global: Option<Receiver<&'static str>>,
     /// True while a text field has the keyboard: the keys of the soundboard then stay quiet.
     typing: bool,
     /// Decoded clips, by path.
@@ -219,8 +171,18 @@ fn reset_on_double_click(ui: &egui::Ui, response: &egui::Response, value: &mut f
 }
 
 /// Name of a key, or None when the soundboard does not accept that key.
+/// Every key has a name, so letters, digits (also on the number pad), arrows,
+/// Insert, Home, Page Up and the rest all work. Only the keys the window uses
+/// itself stay free.
 fn key_name(key: egui::Key) -> Option<&'static str> {
-    KEYS.iter().find(|(_, k)| *k == key).map(|(name, _)| *name)
+    match key {
+        // Escape gives up the waiting binding, Tab moves the focus, and Ctrl+C,
+        // Ctrl+X and Ctrl+V edit text
+        egui::Key::Escape | egui::Key::Tab | egui::Key::Copy | egui::Key::Cut | egui::Key::Paste => {
+            None
+        }
+        key => Some(key.name()),
+    }
 }
 
 /// Where `hz` sits on the log axis of a curve: 0 at 20 Hz, 1 at 20 kHz.
@@ -287,6 +249,7 @@ impl App {
             eq_band: Default::default(),
             new_preset: String::new(),
             binding: None,
+            global: hotkeys::start(cc.egui_ctx.clone()),
             typing: false,
             clips: HashMap::new(),
             loading: HashSet::new(),
@@ -314,19 +277,48 @@ impl App {
         }
     }
 
-    /// Saves the current routing as a preset, or replaces the one with the same name.
+    /// Saves the whole mixer state as a preset, or replaces the one with the same name.
     fn save_preset(&mut self) {
         let name = self.new_preset.trim().to_string();
         if name.is_empty() {
             return;
         }
-        let routes = self.settings.routes;
+        let preset = config::Preset::capture(name.clone(), &self.settings);
         let same = |p: &config::Preset| p.name.eq_ignore_ascii_case(&name);
         match self.settings.presets.iter_mut().find(|p| same(p)) {
-            Some(preset) => preset.routes = routes,
-            None => self.settings.presets.push(config::Preset { name, routes }),
+            Some(old) => *old = preset,
+            None => self.settings.presets.push(preset),
         }
         self.new_preset.clear();
+    }
+
+    /// Puts the mixer back to what a preset holds. A device is opened again only if it changed.
+    fn apply_preset(&mut self, index: usize) {
+        let Some(preset) = self.settings.presets.get(index).cloned() else { return };
+        self.settings.routes = preset.routes;
+        if let Some(v) = preset.gain_db {
+            self.settings.gain_db = v;
+        }
+        if let Some(v) = preset.muted {
+            self.settings.muted = v;
+        }
+        if let Some(v) = preset.pan {
+            self.settings.pan = v;
+        }
+        if let Some(v) = preset.solo {
+            self.settings.solo = v;
+        }
+        if let Some(v) = preset.eq {
+            self.settings.eq = v;
+        }
+        if let Some(devices) = preset.devices {
+            for slot in 0..SLOTS {
+                if self.settings.devices[slot] != devices[slot] {
+                    self.settings.devices[slot] = devices[slot].clone();
+                    self.open(slot);
+                }
+            }
+        }
     }
 
     fn list(&self, slot: usize) -> &[audio::Device] {
@@ -757,9 +749,11 @@ impl App {
 
     /// Binds the next key pressed to a sound or to "Stop all", or plays the sound of a key.
     ///
-    /// The keys are not global: they work only while this window has the focus. A focused
-    /// button does not eat them, so only a text field stops them (see `typing`).
+    /// The keys come from this window; `global_keys` takes the ones pressed in other programs.
+    /// A focused button does not eat them, so only a text field stops them (see `typing`).
     fn keybinds(&mut self, ctx: &egui::Context) {
+        // the hook stays quiet while this window reads the keys itself
+        hotkeys::set_focused(ctx.input(|i| i.focused));
         if self.typing {
             return;
         }
@@ -776,17 +770,32 @@ impl App {
                 })
                 .collect()
         });
-        if pressed.is_empty() {
-            return;
+        for key in pressed {
+            if let Some(name) = key_name(key) {
+                self.use_key(name);
+            } else if key == egui::Key::Escape {
+                // gives up a waiting key
+                self.binding = None;
+            }
         }
+    }
+
+    /// Takes the keys pressed in other programs, in order.
+    fn global_keys(&mut self) {
+        let mut names = Vec::new();
+        if let Some(global) = &self.global {
+            while let Ok(name) = global.try_recv() {
+                names.push(name);
+            }
+        }
+        for name in names {
+            self.use_key(name);
+        }
+    }
+
+    /// Does the one job of a key: bind it while a sound waits, or play, stop or stop all.
+    fn use_key(&mut self, name: &str) {
         if let Some(binding) = self.binding.take() {
-            // Escape gives up; a key the soundboard does not take leaves it waiting
-            let Some(name) = pressed.iter().find_map(|key| key_name(*key)) else {
-                if !pressed.contains(&egui::Key::Escape) {
-                    self.binding = Some(binding);
-                }
-                return;
-            };
             // one key, one job: the key leaves every other sound and "Stop all"
             self.settings.sound_keys.retain(|_, k| k != name);
             if self.settings.stop_key.as_deref() == Some(name) {
@@ -800,21 +809,18 @@ impl App {
             }
             return;
         }
-        for key in pressed {
-            let Some(name) = key_name(key) else { continue };
-            if self.settings.stop_key.as_deref() == Some(name) {
-                self.stop_all();
-                continue;
-            }
-            let path = self
-                .settings
-                .sound_keys
-                .iter()
-                .find(|(_, k)| *k == name)
-                .map(|(p, _)| p.clone());
-            if let Some(path) = path {
-                self.toggle_sound(&path);
-            }
+        if self.settings.stop_key.as_deref() == Some(name) {
+            self.stop_all();
+            return;
+        }
+        let path = self
+            .settings
+            .sound_keys
+            .iter()
+            .find(|(_, k)| *k == name)
+            .map(|(p, _)| p.clone());
+        if let Some(path) = path {
+            self.toggle_sound(&path);
         }
     }
 
@@ -992,6 +998,7 @@ impl eframe::App for App {
         self.receive_decoded();
         self.apply();
         self.keybinds(ctx);
+        self.global_keys();
         self.eq_windows(ctx);
 
         egui::TopBottomPanel::top("presets").show(ctx, |ui| {
@@ -1022,15 +1029,19 @@ impl eframe::App for App {
                 self.typing = name_edit.has_focus();
                 if ui
                     .button("Save")
-                    .on_hover_text("Saves the A and B buttons you have now under this name.")
+                    .on_hover_text("Saves the whole mixer you see now under this name.")
                     .clicked()
                 {
                     self.save_preset();
                 }
                 let (mut apply, mut remove) = (None, None);
                 for (index, preset) in self.settings.presets.iter().enumerate() {
-                    let on = self.settings.routes == preset.routes;
-                    if ui.selectable_label(on, &preset.name).clicked() {
+                    let on = preset.matches(&self.settings);
+                    if ui
+                        .selectable_label(on, &preset.name)
+                        .on_hover_text("Puts the devices, the faders, mute, solo, balance, the EQ and the A/B buttons back.")
+                        .clicked()
+                    {
                         apply = Some(index);
                     }
                     if ui.small_button("x").on_hover_text("Deletes this preset.").clicked() {
@@ -1038,7 +1049,7 @@ impl eframe::App for App {
                     }
                 }
                 if let Some(index) = apply {
-                    self.settings.routes = self.settings.presets[index].routes;
+                    self.apply_preset(index);
                 }
                 if let Some(index) = remove {
                     self.settings.presets.remove(index);

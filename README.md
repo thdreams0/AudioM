@@ -38,18 +38,25 @@ soloed, the others are silent. Every term has a **!** that explains it. Settings
 
 ## Presets
 
-A preset is a name for the A and B buttons of every channel. Set the buttons, type a name and press
-**Save**. Click a preset to apply its routing, or the **x** next to it to delete it. audioM starts with
-no presets: you make your own.
+A preset keeps the whole mixer under a name: the device of every channel, the faders, mute, solo,
+balance, the EQ and the A and B buttons. Type a name and press **Save**; the same name replaces the old
+preset. Click a preset to put it back, or the **x** next to it to delete it. The name is lit while the
+mixer shows it. audioM starts with no presets: you make your own.
 
 ## Soundboard keys
 
-Right-click a sound, choose **Set key...** and press a key: `0` to `9`, `A` to `Z` or `F1` to `F12`.
-While the sound waits, the line next to **Stop all** says which keys it takes. **Stop all** takes a key
+Right-click a sound, choose **Set key...** and press any key: letters, the number row and the number
+pad, arrows, `Insert`, `Home`, `End`, `Page Up`, `Page Down`, `F1` to `F24` and the rest. `Escape`,
+`Tab` and `Ctrl+C`, `Ctrl+X`, `Ctrl+V` are left to the window. While the sound waits, the line next to
+**Stop all** says **any key**. **Stop all** takes a key
 the same way. The key shows on
 the button, such as `Airhorn  [F1]`. Press the key again to stop the sound. One key plays one sound;
-**Clear key** takes it back. The keys work only while the audioM window has the focus, and not while
-you type in a text field.
+**Clear key** takes it back.
+
+The keys work while another window has the focus, so you can use the soundboard inside a game or a
+call. audioM reads those keys with a keyboard hook, which looks at the key and lets every other
+program keep it. A key with `Shift`, `Ctrl`, `Alt` or the Windows key does nothing. While audioM
+itself has the focus, the window reads the keys, and a text field stops them.
 
 ## Equalizer
 
@@ -86,8 +93,8 @@ Only the first 10 minutes of a file are loaded.
 
 - In a call, "PC Audio" includes the other people's voices, so they would hear an echo.
 - The volume of the PC audio you hear is set in Windows (it already plays straight to your headphones).
-- No noise suppression, global hotkeys or macros: the soundboard keys work only while audioM is the
-  focused window.
+- No noise suppression and no macros. The soundboard keys work in every program, so a key you pick
+  for a sound also does its normal job there.
 - No compressor, no spectrum analyser and no dynamic EQ.
 
 ## Code
